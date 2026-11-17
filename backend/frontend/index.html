@@ -572,6 +572,22 @@ class Component extends DCLogic {
       this.setState({ ai: { status:'error', error:'Enter your current mileage first (screen 03, "Where\'s it at?").' } });
       return;
     }
+    // Odometer typo check: never block. Ask once when the mileage looks unusually high, then trust the answer.
+    // "Unusual" = over 30,000 mi per year of age, or over 30,000 mi since the last saved visit.
+    const MILES_PER_YEAR_CHECK = 30000;
+    const miles = this.state.miles, hist = this.state.history || [], last = hist[hist.length - 1];
+    const ageYears = Math.max(1, new Date().getFullYear() - Number(this.state.car.year) + 1);
+    const sinceLast = last ? miles - last.mileage : 0;
+    const unusual = last ? sinceLast > MILES_PER_YEAR_CHECK : miles / ageYears > MILES_PER_YEAR_CHECK;
+    if (unusual) {
+      const why = last
+        ? sinceLast.toLocaleString() + ' mi since your last visit at ' + last.mileage.toLocaleString() + ' mi'
+        : 'about ' + Math.round(miles / ageYears).toLocaleString() + ' mi a year for a ' + this.state.car.year + ' model';
+      if (!window.confirm(miles.toLocaleString() + ' mi is ' + why + ', which is unusually high.\n\nIs the odometer reading right? OK = yes, check it. Cancel = let me fix it.')) {
+        this.setState({ ai: { status:'error', error:'Fix the mileage on screen 03 ("Where\'s it at?"), then check again.' } });
+        return;
+      }
+    }
     const c = this.state.car, fd = new FormData();
     fd.append('year', c.year); fd.append('make', c.make); fd.append('model', c.model); fd.append('trim', c.trim); fd.append('engine', c.engine);
     fd.append('mileage', String(this.state.miles)); fd.append('driving', DRIVE_TEXT[this.state.drive]);
