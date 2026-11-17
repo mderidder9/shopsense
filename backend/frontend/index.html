@@ -168,6 +168,8 @@
 <div style="font:400 13px/1.4 Archivo;color:#3d3a39">Kia's 2025 Telluride owner's manual · scheduled maintenance</div>
 <span style="font:600 11px 'JetBrains Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:#5e5a58;margin-top:4px">Service history</span>
 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><div style="font:400 13px/1.4 Archivo;color:#3d3a39">{{ historyText }}</div><sc-if value="{{ hasHistory }}" hint-placeholder-val="{{ false }}"><button onClick="{{ resetHistory }}" style="flex:none;padding:0;font:600 12px Archivo;background:transparent;border:0;color:#a8200b;text-decoration:underline">Reset</button></sc-if></div>
+<span style="font:600 11px 'JetBrains Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:#5e5a58;margin-top:4px">Current mileage</span>
+<div style="display:flex;align-items:baseline;gap:8px;border:2px solid #201e1d;background:#fff;padding:0 12px"><input type="text" inputMode="numeric" value="{{ milesStr }}" onChange="{{ onCheckMiles }}" placeholder="e.g. 24,000" aria-label="Current mileage" style="font:800 22px/1.2 Archivo;border:0;background:transparent;color:#201e1d;width:100%;min-width:0;padding:8px 0;outline:none"><span style="font:600 14px Archivo;color:#5e5a58">mi</span></div>
 <button onClick="{{ runAi }}" style="width:100%;text-align:left;padding:14px 16px;font:600 15px Archivo;background:{{ runBg }};color:#fff;border:0">{{ runLabel }}</button>
 <div style="font:400 12px/1.4 'JetBrains Mono',monospace;color:{{ aiStatusColor }}">{{ aiStatusText }}</div>
 </div>
@@ -569,7 +571,7 @@ class Component extends DCLogic {
   runAi() {
     if (this.state.ai.status === 'loading') return;
     if (!this.state.miles) {
-      this.setState({ ai: { status:'error', error:'Enter your current mileage first (screen 03, "Where\'s it at?").' } });
+      this.setState({ ai: { status:'error', error:'Enter your current mileage in the box above first.' } });
       return;
     }
     // Odometer typo check: never block. Ask once when the mileage looks unusually high, then trust the answer.
@@ -584,7 +586,7 @@ class Component extends DCLogic {
         ? sinceLast.toLocaleString() + ' mi since your last visit at ' + last.mileage.toLocaleString() + ' mi'
         : 'about ' + Math.round(miles / ageYears).toLocaleString() + ' mi a year for a ' + this.state.car.year + ' model';
       if (!window.confirm(miles.toLocaleString() + ' mi is ' + why + ', which is unusually high.\n\nIs the odometer reading right? OK = yes, check it. Cancel = let me fix it.')) {
-        this.setState({ ai: { status:'error', error:'Fix the mileage on screen 03 ("Where\'s it at?"), then check again.' } });
+        this.setState({ ai: { status:'error', error:'Fix the mileage in the box above, then check again.' } });
         return;
       }
     }
@@ -771,6 +773,12 @@ class Component extends DCLogic {
       carFull: [this.state.car.year, this.state.car.make, this.state.car.model, this.state.car.trim].join(' ') + ' · ' + this.state.car.engine,
       milesStr: this.state.miles ? this.state.miles.toLocaleString() : '',
       onMiles: e => this.setState({ miles: parseInt(e.target.value.replace(/\D/g, '').slice(0, 7)) || 0 }),
+      // 04b mileage box: a new mileage clears the old result, so the list never belongs to a different mileage.
+      onCheckMiles: e => {
+        const miles = parseInt(e.target.value.replace(/\D/g, '').slice(0, 7)) || 0;
+        this.setState(st => st.ai.status === 'loading' ? { miles }
+          : { miles, ai: { status: 'idle' }, aiFb: {}, finalized: null, finErr: null });
+      },
       driveLabel: { highway:'Highway', mixed:'Normal', severe:'Severe' }[this.state.drive],
       drives: [['highway','Mostly highway','Long trips, steady speeds'],['mixed','Mixed','Commuting, errands'],['severe','Severe / city','City stop-and-go, short trips, towing, extreme heat or cold']].map(([id,label,sub]) => ({ label, sub, bg: this.state.drive === id ? '#201e1d' : '#f3f2f2', fg: this.state.drive === id ? '#f3f2f2' : '#201e1d', pick: () => this.setState({ drive: id }) })),
       historyLabel: this.state.history ? this.state.history + ' added' : 'photo · PDF',
