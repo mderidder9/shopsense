@@ -66,5 +66,9 @@ def simulated_result(vehicle: dict, shops: list[dict], visit: dict | None = None
             for i, s in enumerate(ranked)
         ],
         "overall_confidence": 0.8,
-        "warnings": ["Simulated response - set \"mode\": \"live\" in config.json to call the real AI."],
+        "assumptions": [
+            {"text": "Simulated answer: the manual was not read. Set \"mode\": \"live\" in config.json for the real AI.",
+             "fix": "none"},
+            {"text": "No service on record, so we assumed services were done on schedule.", "fix": "log_visit"},
+        ],
     }

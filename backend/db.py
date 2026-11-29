@@ -5,8 +5,8 @@ Python, so there is nothing extra to install. To start completely fresh, stop th
 and delete data/shopsense.db.
 
     users     one row per account; the email address is the login
-    vehicles  each car belongs to one user (that user's garage)
-    visits    each finalized visit belongs to one vehicle
+    vehicles  each car belongs to one user (that user's garage), with its latest AI check
+    visits    each saved visit belongs to one vehicle
 """
 import json
 import sqlite3
@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS vehicles (
     engine     TEXT NOT NULL DEFAULT '',
     driving    TEXT NOT NULL DEFAULT 'mixed',   -- highway | mixed | severe
     mileage    INTEGER,                         -- latest known odometer reading
+    last_check TEXT,                            -- JSON: the latest AI check (see set_last_check)
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS vehicles_by_user ON vehicles(user_id);
@@ -68,9 +69,14 @@ def connect() -> sqlite3.Connection:
 
 
 def init() -> None:
+    """Create the database file and tables if missing, and add columns newer code expects."""
     DB_FILE.parent.mkdir(exist_ok=True)
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # Databases made before last_check existed: add the column (CREATE TABLE IF NOT EXISTS skips them).
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(vehicles)")}
+        if "last_check" not in columns:
+            conn.execute("ALTER TABLE vehicles ADD COLUMN last_check TEXT")
 
 
 # ---------- users ----------
@@ -102,7 +108,8 @@ def get_user_by_email(email: str):
 
 # ---------- vehicles ----------
 def _vehicle(row) -> dict:
-    return {k: row[k] for k in ("id", *VEHICLE_FIELDS)}
+    return {**{k: row[k] for k in ("id", *VEHICLE_FIELDS)},
+            "last_check": json.loads(row["last_check"]) if row["last_check"] else None}
 
 
 def list_vehicles(user_id: int) -> list[dict]:
@@ -139,6 +146,20 @@ def update_vehicle(user_id: int, vehicle_id: int, fields: dict) -> dict | None:
     return get_vehicle(user_id, vehicle_id)
 
 
+def set_last_check(vehicle_id: int, check: dict) -> None:
+    """Remember the car's latest AI check (shown as "Coming up" on Home) and raise the car's
+    mileage to the check's if it is higher.
+
+    Args:
+        vehicle_id: The car (the caller has already checked that it belongs to the user).
+        check: {"date": ISO date, "mileage": int, "services": [{"service", "status", "next_due_miles"}]}.
+    """
+    with connect() as conn:
+        conn.execute("UPDATE vehicles SET last_check = ? WHERE id = ?", (json.dumps(check, ensure_ascii=False), vehicle_id))
+        conn.execute("UPDATE vehicles SET mileage = ? WHERE id = ? AND (mileage IS NULL OR mileage < ?)",
+                     (check["mileage"], vehicle_id, check["mileage"]))
+
+
 # ---------- visits (service history) ----------
 def _visit(row) -> dict:
     return {"date": row["date"], "mileage": row["mileage"], "request_id": row["request_id"],
@@ -153,8 +174,11 @@ def get_visits(vehicle_id: int) -> list[dict]:
 
 
 def add_visit(vehicle_id: int, visit: dict) -> list[dict]:
-    """Save a finalized visit (ignored if this AI check was already saved) and raise the car's
-    mileage to the visit's if it's higher. Returns all visits for the car."""
+    """Save a visit and raise the car's mileage to the visit's if it's higher.
+
+    A visit with a request_id is saved once per AI check (a repeat is ignored); visits without
+    one (logged by hand, or from a quote) are always saved. Returns all visits for the car.
+    """
     with connect() as conn:
         conn.execute(
             "INSERT OR IGNORE INTO visits (vehicle_id, date, mileage, request_id, done, declined, undecided, details, created_at) "

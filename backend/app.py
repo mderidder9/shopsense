@@ -15,13 +15,15 @@ Routes
   POST  /api/vehicles                   add a car
   PATCH /api/vehicles/<id>              change a car (trim, mileage, driving, ...)
   GET   /api/vehicles/<id>/history      saved visits for that car
-  POST  /api/vehicles/<id>/finalize     save this visit (Accepted = done, Rejected = declined)
+  POST  /api/vehicles/<id>/visits       save a visit: what was done / declined (see parse_visit)
   POST  /api/vehicles/<id>/history/reset
   POST  /api/maintenance-check          runs the AI step for one of your cars (live or simulated, per config.json),
-                                        using the manual for that exact car (manuals/manuals.json).
+                                        using the manual for that exact car (manuals/manuals.json), and saves
+                                        the answer as the car's last check ("Coming up" on Home).
                                         visit_reason (scheduled | tire | glass | warning_light | noise_leak | other)
                                         and visit_note describe an unscheduled problem, if there is one.
-  POST  /api/feedback                   records Approve / Decline / Accept / Reject clicks
+  GET   /api/shops?service=..&radius=   nearby shops with expected prices (SAMPLE data, see shops.py)
+  POST  /api/feedback                   records Approve / Decline clicks
 """
 import html
 import json
@@ -44,6 +46,7 @@ from ai import MAX_NOTE_CHARS, VISIT_REASONS, AIError, load_config, run_maintena
 from ai_log import log_event, read_events  # noqa: E402
 import db  # noqa: E402
 import manuals  # noqa: E402
+import shops  # noqa: E402
 import service_history  # noqa: E402
 
 FRONTEND = BASE / "frontend"
@@ -252,47 +255,98 @@ def get_history(vehicle_id):
     return jsonify(ok=True, vehicle=service_history.vehicle_key(car), visits=db.get_visits(car["id"]))
 
 
-@app.post("/api/vehicles/<vehicle_id>/finalize")
+VISIT_KINDS = ("log", "quote", "issue")  # Log a visit · Save this visit (a quote) · Something's wrong
+MAX_ITEMS, MAX_ITEM_CHARS = 30, 80
+
+
+def _service_list(value) -> list[str]:
+    """Clean a list of service names from the client: trimmed, non-empty, short, no repeats."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_ITEMS:
+        raise ValueError("Send at most 30 services.")
+    out = []
+    for v in value:
+        name = " ".join(str(v).split())[:MAX_ITEM_CHARS]
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def parse_visit(data: dict, today: date) -> dict:
+    """Turn a saved-visit request into the visit stored by db.add_visit.
+
+    Args:
+        data: {"kind": "log" | "quote" | "issue", "mileage": int, "date": "YYYY-MM-DD" (optional,
+            default today, never in the future), "done": [service], "declined": [service],
+            "prices": {service: dollars} (optional, quotes), "issue": {"reason", "note", "summary",
+            "repair"} (kind "issue" only)}.
+        today: The current date (passed in so tests can fix it).
+
+    Returns:
+        {"date", "mileage", "request_id": None, "done", "declined", "undecided": [], "details"}.
+        Each detail records its "source" (the kind), so the history screen can name the visit.
+
+    Raises:
+        ValueError: with a message for the screen, when the request is incomplete or invalid.
+    """
+    kind = data.get("kind")
+    if kind not in VISIT_KINDS:
+        raise ValueError("Unknown kind of visit.")
+    try:
+        mileage = int(str(data.get("mileage", "")).replace(",", ""))
+    except ValueError:
+        raise ValueError("Enter the mileage for this visit.") from None
+    if not 0 < mileage < 2_000_000:
+        raise ValueError("Enter the mileage for this visit.")
+    try:
+        when = date.fromisoformat(data["date"]) if data.get("date") else today
+    except (TypeError, ValueError):
+        raise ValueError("Check the date.") from None
+    if when > today:
+        raise ValueError("The date can't be in the future.")
+    done, declined = _service_list(data.get("done")), _service_list(data.get("declined"))
+    prices = data.get("prices") if isinstance(data.get("prices"), dict) else {}
+    details = []
+    for decision, names in (("done", done), ("declined", declined)):
+        for name in names:
+            detail = {"service": name, "decision": decision, "source": kind}
+            price = prices.get(name)
+            if isinstance(price, (int, float)) and 0 <= price < 100_000:
+                detail["price"] = round(price)
+            details.append(detail)
+    if kind == "issue":
+        issue = data.get("issue") if isinstance(data.get("issue"), dict) else {}
+        reason = issue.get("reason")
+        if reason not in VISIT_REASONS or reason == "scheduled":
+            raise ValueError("Pick what happened.")
+        # Kept apart from scheduled maintenance: it never resets an interval (see service_history.py).
+        details.append({
+            "kind": "unscheduled", "source": kind, "decision": "not_repaired",
+            "service": " ".join(str(issue.get("repair") or "Unscheduled repair").split())[:200],
+            "reason": VISIT_REASONS[reason],
+            "note": " ".join(str(issue.get("note", "")).split())[:MAX_NOTE_CHARS],
+            "what_was_due": " ".join(str(issue.get("summary", "")).split())[:300]})
+    elif not done and not declined:
+        raise ValueError("Tick at least one service.")
+    return {"date": when.isoformat(), "mileage": mileage, "request_id": None,
+            "done": done, "declined": declined, "undecided": [], "details": details}
+
+
+@app.post("/api/vehicles/<vehicle_id>/visits")
 @login_required
-def finalize(vehicle_id):
-    """Save the visit: Accepted items = done at this mileage, Rejected = declined (not done)."""
+def save_visit(vehicle_id):
+    """Save a visit (Log a visit, Save this visit, or Save to history). See parse_visit for the body."""
     car = owned_vehicle(vehicle_id)
     if not car:
         return NOT_YOURS
-    data = request.get_json(silent=True) or {}
-    items = data.get("items", [])
-    issue = data.get("issue") or {}  # the unscheduled problem, if this was an unscheduled visit
-    issue_decided = issue.get("decision") in ("repaired", "not_repaired")
     try:
-        mileage = int(data["mileage"])
-    except (KeyError, TypeError, ValueError):
-        return jsonify(ok=False, error="Missing mileage for this visit."), 400
-    if not issue_decided and not any(i.get("decision") in ("accept", "reject") for i in items):
-        return jsonify(ok=False, error="Accept or reject at least one item first."), 400
-    visit = {
-        "date": date.today().isoformat(),
-        "mileage": mileage,
-        "request_id": data.get("request_id"),
-        "done": [i["service"] for i in items if i.get("decision") == "accept"],
-        "declined": [i["service"] for i in items if i.get("decision") == "reject"],
-        "undecided": [i["service"] for i in items if i.get("decision") not in ("accept", "reject")],
-        # What the AI said was due for each decided item, so the next check knows exactly what was done.
-        "details": [{"service": i["service"], "decision": "done" if i["decision"] == "accept" else "declined",
-                     "ai_status": i.get("status"), "what_was_due": i.get("explanation"), "interval": i.get("interval")}
-                    for i in items if i.get("decision") in ("accept", "reject")],
-    }
-    if issue_decided:
-        # Kept apart from scheduled maintenance: done/declined above list only scheduled items,
-        # and the AI is told this repair doesn't reset any interval (see service_history.py).
-        visit["details"].append({
-            "kind": "unscheduled", "service": issue.get("likely_repair") or "Unscheduled repair",
-            "decision": issue["decision"], "reason": VISIT_REASONS.get(issue.get("reason"), "Other"),
-            "note": " ".join(str(issue.get("note", "")).split())[:MAX_NOTE_CHARS],
-            "what_was_due": issue.get("issue_summary")})
+        visit = parse_visit(request.get_json(silent=True) or {}, date.today())
+    except ValueError as e:
+        return jsonify(ok=False, error=str(e)), 400
     visits = db.add_visit(car["id"], visit)
-    log_event("finalize", data.get("request_id"), screen="04b AI maintenance check",
-              user_id=g.user["id"], vehicle_id=car["id"], vehicle=service_history.vehicle_key(car), visit=visit,
-              decisions=[{k: i.get(k) for k in ("service", "status", "confidence", "decision")} for i in items])
+    log_event("visit_saved", None, user_id=g.user["id"], vehicle_id=car["id"],
+              vehicle=service_history.vehicle_key(car), visit=visit)
     return jsonify(ok=True, visit=visit, visits=visits, vehicle=with_manual(db.get_vehicle(g.user["id"], car["id"])))
 
 
@@ -360,13 +414,33 @@ def maintenance_check():
             raise AIError("For \"Other\", add a short note on what happened.")
         manual = manual_for(car)
         history = db.get_visits(car["id"])
-        return jsonify(ok=True, **run_maintenance_check(
+        answer = run_maintenance_check(
             vehicle, manual, radius, history=history, visit={"reason": reason, "note": note},
-            log_context={"user_id": g.user["id"], "vehicle_id": car["id"]}))
+            log_context={"user_id": g.user["id"], "vehicle_id": car["id"]})
+        # Kept with the car, so Home can show "Coming up" without running the check again.
+        db.set_last_check(car["id"], {
+            "date": date.today().isoformat(), "mileage": vehicle["mileage"],
+            "services": [{k: s.get(k) for k in ("service", "status", "next_due_miles", "confidence")}
+                         for s in answer["result"].get("services", [])]})
+        return jsonify(ok=True, **answer, vehicle=with_manual(db.get_vehicle(g.user["id"], car["id"])))
     except AIError as e:
         return jsonify(ok=False, error=str(e)), 400
     except (KeyError, ValueError) as e:
         return jsonify(ok=False, error=f"Missing or invalid input: {e}"), 400
+
+
+@app.get("/api/shops")
+def nearby_shops():
+    """Nearby shops with expected prices for the services named in ?service= (repeatable)."""
+    try:
+        radius = float(request.args.get("radius", 10))
+    except ValueError:
+        return jsonify(ok=False, error="Check the radius."), 400
+    try:
+        services = _service_list(request.args.getlist("service"))
+    except ValueError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, **shops.estimates(radius, services))
 
 
 @app.post("/api/feedback")
@@ -383,7 +457,7 @@ def log_page():
     rows = []
     for e in read_events():
         colour = {"ai_request": "#2b6cb0", "ai_response": "#2f855a", "ai_error": "#c53030",
-                  "feedback": "#b7791f", "finalize": "#6b46c1"}.get(e.get("event"), "#555")
+                  "feedback": "#b7791f", "visit_saved": "#6b46c1"}.get(e.get("event"), "#555")
         summary = summarize(e)
         rows.append(
             f"<details><summary><b style='color:{colour}'>{html.escape(str(e.get('event')))}</b> "
@@ -414,10 +488,10 @@ def summarize(e: dict) -> str:
         return f"{e.get('error_type')}: {e.get('error')}"
     if ev == "feedback":
         return f"{who}{e.get('action')} · {e.get('item')} · {e.get('screen')}"
-    if ev == "finalize":
+    if ev in ("visit_saved", "finalize"):  # "finalize" = older log lines
         v = e.get("visit", {})
         return (f"{who}{e.get('vehicle')} @ {v.get('mileage')} mi · done {len(v.get('done', []))} · "
-                f"declined {len(v.get('declined', []))} · undecided {len(v.get('undecided', []))}")
+                f"declined {len(v.get('declined', []))}")
     if ev == "history_reset":
         return f"{who}cleared service history for {e.get('vehicle')}"
     if ev == "account_created":
