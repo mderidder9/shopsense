@@ -6,16 +6,21 @@ This folder runs the ShopSense prototype on your own laptop and connects **one**
 > Input: year, make, model, mileage (plus trim, engine, driving style) and the car's **owner's manual**.
 > Output: each service marked *needed now / due soon / inspect / not due*, with the manual page it came from, a confidence score, and up to 3 recommended shops with reasons.
 
-**Unscheduled visits.** On screen 04b, "Why are you here today?" can be *Scheduled maintenance* (the normal visit) or *Something came up*: a flat tire, windshield or glass damage, a warning light, a noise or leak, or *Other* with a short note. For an unscheduled visit, the AI adds a separate card with the likely fix, how urgent it is, what to ask the shop, and any scheduled items due that are worth doing on the same trip. The scheduled list itself doesn't change. A repair is saved in the visit history as "unscheduled" and never resets a maintenance interval.
+The app is organised around **Home** and three jobs. Every flow ends back at Home.
 
-Everything else in the prototype (photo reading, quote check, prices, savings, peer stats) is still **simulated**.
+1. **What does my car need?** Confirm the mileage, then the real AI check lists each item as *Now / Soon / Later* with its confidence. Tap an item to see why and the manual reference. **What we assumed** lists the model's assumptions, each with a one-tap fix (log a visit, or change the driving style). The answer is saved with the car, so Home's **Coming up** shows it later.
+2. **Check a quote.** Scan or type the quote, fix the lines, and get a verdict per line (*Needed, Can wait, Ask first, Not due, Extra*) by matching it to the car's last check, plus a fair-price note. Approve or decline each line, then **Save this visit**.
+3. **Something's wrong.** Pick what happened (flat tire, warning light, noise or leak, glass, other). The same AI check runs with that visit reason and returns the likely fix, how urgent it is, what to ask the shop, and anything due worth doing on the same trip. A problem is saved as "unscheduled" and never resets a maintenance interval.
 
-| What | Real or simulated |
+**Service history** lists saved visits, and **Log a visit** records what was done with a checklist.
+
+| What | Real or sample |
 |---|---|
-| Screen **04b**: maintenance due + recommended shops | **Real AI** (or simulated, if you flip the switch) |
-| "Due now / Next up" on screen 04, "AI PICK" tags on screen 08 | Filled from the 04b answer |
-| Shop list (names, ratings, prices, upsell rates) | **Sample data** from the mockup, in `data/shops.json`. These aren't real businesses. |
-| Everything else | Simulated, unchanged from the mockup |
+| What's due (job 1) and Advice (job 3) | **Real AI** (or simulated, if you flip the switch) |
+| Quote verdict | Real logic: matches each line to the car's last AI check |
+| Quote photo | **Sample**: scanning shows sample lines, labelled "Sample quote". Typing a quote is real. |
+| Shops and prices | **Sample data** (`data/shops.json` and `shops.py`), labelled "Sample data". These aren't real businesses. |
+| Service history, "Declined $X of extras" | Real: from the visits you save |
 
 ---
 
@@ -58,17 +63,13 @@ In Notepad, replace `paste-your-key-here` with your key so the line reads `ANTHR
 1. Double-click **`start.bat`**. A black window opens; leave it open while you use the prototype.
    [Mac: `.venv/bin/python app.py`, then open http://localhost:8000]
 2. Your browser opens **http://localhost:8000**. If it says "can't connect", wait 2 seconds and refresh.
-3. The app opens as a **click-through phone app**, one screen at a time, starting at **00 Sign in**. The first time, click **Create an account** (screen 01): your **email is your login**, the password needs 8+ characters, and the name is optional (it's used in the greeting). Then add your car on 02 → Next: mileage → **Add to my garage** on 03 → on the Garage screen, **"What's due? Ask ShopSense AI"** opens screen **04b**. The bar at the top has **← Back**, a link to the **AI log**, and **All screens** to switch to the side-by-side design view. "Click-through mode" switches back.
-   The car form starts on the demo car, a 2025 Kia Telluride EX, FWD, severe/city driving, because it's the only car with a manual on file so far.
-4. On screen **03**, type the car's **current mileage**. The AI check won't run without it.
-   **Accounts and garages:** each account has its own garage. **+ Add car** on the Garage adds another car; tap a car under the active one to switch to it. Each car keeps its own service history, and you can only see your own cars. **Sign out** is at the top of the Garage. You stay signed in for 30 days, even across server restarts.
-5. On screen 04b, click **Check what's due + best shops**. Expect about 10–15 seconds. The server picks the owner's manual that matches the active car's **year, make, model, trim and engine** (see *Manuals* below), and 04b shows which one under "Checked against". If no manual matches, the check doesn't run, so another car's manual is never sent. Today only the **2025 Kia Telluride with the 3.8L V6** has one.
-6. Optionally change the radius on screen 08 before running the check.
-7. For each item, click **Accept** (this service is done at this visit) or **Reject** (not done). Each click goes in the log.
-8. Click **Finalize maintenance**. This saves the visit (date, mileage, done, declined) to the database, under that car in your garage. The next check for this car sends that history to the AI, so it counts from when each service was last done and still flags declined items. Items you didn't decide are saved as not done.
-   After finalizing, the app goes home to the **Garage** (04). Its **"Back at the shop?"** card shows the last service and asks for the current mileage. At the next visit, type the mileage and click **Check what's due →**: the AI check runs on 04b using the saved history. A mileage that isn't higher than the last visit's is refused, to catch typos.
-   Screen 04b shows the last saved visit. Click **Reset** next to it to clear the history between demos.
-   Demo tip: both visits will be dated today, so a second visit at a higher mileage on the same day makes the AI add a warning asking you to confirm the dates.
+3. The app opens as a **click-through phone app**, one screen at a time. The first time, **Welcome** shows; tap **Get started**. With `"skip_sign_in": true` in `config.json` (the default for demos) everyone shares one demo account, so there's no sign-in. Add your car (02) and its mileage and driving style (03), then you land on **Home**. The bar at the top has **← Back**, a link to the **AI log**, and **All screens** to switch to the side-by-side design view. "Click-through mode" switches back.
+   The car form starts on the demo car, a 2025 Kia Telluride EX, FWD, because it's the only car with a manual on file so far.
+4. **Home** shows the car, its mileage and a collapsible **Coming up** list, plus the three job buttons. With two or more cars, chips at the top switch between them. **+ Add car** adds another.
+5. Tap **What does my car need?**, confirm the mileage, and tap **Check what's due**. A progress bar runs for about 15–30 seconds. The server picks the owner's manual that matches the car's **year, make, model, trim and engine** (see *Manuals* below). If none matches, the check doesn't run, so another car's manual is never sent. Today only the **2025 Kia Telluride with the 3.8L V6** has one.
+6. **Find a shop for these** lists sample shops with an expected price for the items due.
+7. **Check a quote** › Upload or the shutter shows sample lines; **Type it** lets you enter a real quote. **Save this visit** saves approved lines as done and declined lines as declined, with their prices.
+8. **Service history › + Log a visit** saves what was done at a past visit. The next check sends all saved visits to the AI, so it counts from when each service was last done and still flags declined items. **Clear history (for demos)** at the bottom of Service history empties it.
 
 To stop the server, close the black window (or press `Ctrl+C` in it).
 
@@ -130,18 +131,17 @@ Every AI request writes lines to **`logs/ai_log.jsonl`**, one event per line. Al
 | `ai_request` | mode, provider, model, effort, the input values (car, mileage, driving, radius), the **service history** sent, the manual's file name, size and fingerprint, the full **instructions** (system prompt), and the exact **user message** sent |
 | `ai_response` | the model's full answer (`output`, and `raw_output_text` exactly as returned), `overall_confidence`, `confidence_by_item`, `confidence_by_shop`, which model actually answered (`model_served`), the stop reason, token usage, **cost estimate**, **response time** |
 | `ai_error` | what went wrong: error type, message, status code |
-| `feedback` | each Accept / Reject click on 04b (with the AI's status and confidence for that item), and each Approve / Decline click on screen 07 (07 is still simulated, so it's marked `quote_check (simulated)`) |
-| `finalize` | a saved visit: car, mileage, date, what was done, declined or left undecided, and every decision with the AI's status and confidence |
+| `feedback` | each Approve / Decline click on the quote verdict, with the verdict shown and the price |
+| `visit_saved` | a saved visit (Log a visit, Save this visit, or a problem): car, mileage, date, what was done and declined. Older logs call this `finalize`. |
 | `history_reset` | the Reset link was used to clear a car's service history |
 | `account_created` | someone created an account (only the user id is logged, never the email or password) |
 
 Events from a signed-in user carry `user_id`, and car events carry `vehicle_id`, so you can tell people and cars apart.
 
 Notes:
-- **Confidence is the model's own estimate** (0–1) of how sure it is. It isn't a measured probability. Comparing it with your Accept/Reject clicks over time is how you'd test whether it's calibrated (Assignment #3's calibration target).
+- **Confidence is the model's own estimate** (0–1) of how sure it is. It isn't a measured probability. Comparing it with what users later log as done is how you'd test whether it's calibrated (Assignment #3's calibration target).
 - The manual itself isn't copied into the log because it's too big. The file name, size and a fingerprint (`sha256`) show which file was used.
 - This step makes **one** model call. It isn't an agent and uses no tools, so there are no intermediate steps to log.
-- Accept/Reject clicks now mean "done / not done at this visit", which is what Finalize saves. They're still logged with the AI's status and confidence, so you can compare what the AI said was due with what the user actually had done.
 - To start a fresh log, delete `logs/ai_log.jsonl`. A new one is created automatically.
 
 ---
@@ -159,7 +159,7 @@ Notes:
 ```
 - A manual is used only when the car's **year, make, model, trim and engine** all match one entry, ignoring capitals. The engine includes the **drivetrain** (`· FWD` / `· AWD`), because schedules can differ by drivetrain: list both only if the manual covers both, as Kia's does.
 - **Every field is required.** An entry missing any of them is never used, so an incomplete entry can't send the wrong manual.
-- The server chooses the manual from the car saved in your garage; the browser can't pick a file. A car with no exact match gets a message on 04b saying what didn't match (year, trim or engine), and **nothing is sent to the model**.
+- The server chooses the manual from the car saved in your garage; the browser can't pick a file. A car with no exact match gets a message on Home and on the results screen saying what didn't match (year, trim or engine), and **nothing is sent to the model**.
 - **To add a car:** put its manual in `manuals/`, add an entry to `manuals.json`, and save. No restart needed. Spell make, model, trim and engine exactly as the car form on screen 02 lists them (e.g. `Toyota`, `CR-V`, `LX`, `2.4L I4`). If the form doesn't offer a trim or engine you need, add it to the form's lists in `frontend/index.html` too.
 - `market` records which country's manual it is (schedules differ by country). The app is US-only today, so it isn't checked.
 - The made-up `SAMPLE-schedule-for-testing.txt` isn't listed, so it's never used for a real car.
@@ -169,7 +169,7 @@ Notes:
 - PDFs up to **32 MB and 600 pages** work. Most full manuals fit, but bigger means slower and costlier, roughly $0.50–$1.50 per check for a 500-page manual on Opus. **The cheapest and fastest option is to save only the maintenance-schedule pages.** Use "Print → Microsoft Print to PDF" with a page range.
 - Checking the same manual again within about 5 minutes is cheaper because the provider caches it.
 - Files can be PDF or `.txt`. `.txt` works well for web-page manuals: `2025-Kia-Telluride-scheduled-maintenance.txt` was built from Kia's online manual page.
-- If a listed manual still doesn't fit the car (for example a different model year or engine), the AI is told to say so, lower its confidence, and show a warning.
+- If a listed manual still doesn't fit the car (for example a different model year or engine), the AI is told to say so, lower its confidence, and say so under "What we assumed".
 
 ## Troubleshooting
 
@@ -180,7 +180,7 @@ Notes:
 | "Too many requests, or the account is out of credit" | Add credit in the Console's Billing page, or wait a minute. |
 | "Model not found" | Check the spelling of `"model"` in `config.json`. |
 | "config.json has a typo" | A missing comma or quote. Compare with the example above. |
-| "Server not running" on 04b | Start `start.bat`, and open the page via http://localhost:8000. |
+| "Could not reach the ShopSense server" | Start `start.bat`, and open the page via http://localhost:8000. |
 | `setup.bat` says Python not found | Redo step 1, then **close and reopen** any windows. |
 | Port 8000 already in use | Change `"port"` in `config.json` (e.g. 8001) and open that address. |
 | Forgot a password | There's no reset yet. Create a new account, or start fresh (below). |
@@ -211,6 +211,7 @@ backend/
   config.json       provider, model, effort, live/simulated switch
   .env.example      template - copy to .env and add your key
   .env              YOUR key (never share)
+  shops.py          nearby shops and typical prices: the ONE place shop data comes from (sample today)
   data/shops.json   sample nearby shops (from the mockup)
   db.py             the database: accounts, each account's cars, each car's saved visits
   data/shopsense.db           that database (created on first run; delete it to start over)
@@ -220,5 +221,15 @@ backend/
   manuals.py        picks the manual for a car from manuals.json
   frontend/         copy of the ShopSense mockup, wired to the backend (original mockup untouched)
   logs/             created on first run
+  tests/            the test suite (see Tests below)
   setup.bat / start.bat   double-click helpers
+```
+
+## Tests
+
+The tests use a temporary database and the simulated AI, so they cost nothing and never touch your data.
+
+```
+.venv/bin/pip install -r requirements-dev.txt      (once)   [Windows: .venv\Scripts\pip ...]
+.venv/bin/python -m pytest                                    [Windows: .venv\Scripts\python -m pytest]
 ```

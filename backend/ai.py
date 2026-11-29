@@ -17,12 +17,12 @@ import anthropic
 from dotenv import load_dotenv
 
 from ai_log import log_event
+import shops
 from service_history import history_for_prompt
 from simulated import simulated_result
 
 BASE = Path(__file__).parent
 CONFIG_FILE = BASE / "config.json"
-SHOPS_FILE = BASE / "data" / "shops.json"
 
 
 class AIError(Exception):
@@ -60,6 +60,8 @@ VISIT REASON - why the driver is at the shop today
   while_youre_there = the exact service names from your Task 1 list with status needed_now or due_soon that are sensible to do on this same trip (e.g. a tire rotation that's due, alongside a tire repair). Leave it empty if none are due. Never add not_due items, and never invent items.
   safety_critical and confidence (0 to 1) are as in Task 1.
 
+The app asks the user to confirm unusually high mileage before this check runs, so treat the mileage as correct, however high it is.
+
 TASK 1 - Scheduled maintenance at this mileage
 - Use the maintenance schedule in the provided manual as your only source for intervals. Do not use outside knowledge to invent or change intervals. If the manual does not cover an item, leave it out.
 - Choose the NORMAL or SEVERE schedule based on the driving style given, if the manual distinguishes them.
@@ -83,8 +85,9 @@ TASK 2 - Recommend shops
 - In each reason, name the trade-off in one sentence.
 
 GENERAL
-- If the manual does not appear to be for this vehicle, set manual_matches_vehicle to "no" or "unclear", explain why, lower all confidences, and add a warning.
-- Keep it short - the user is standing at a service counter. Each explanation is ONE plain-language sentence (max ~25 words) for a non-mechanic. manual_reference and interval_from_manual are short phrases, not sentences. Group minor routine inspections into a single item. At most 3 warnings, one sentence each.
+- If the manual does not appear to be for this vehicle, set manual_matches_vehicle to "no" or "unclear", explain why, lower all confidences, and add an assumption saying so.
+- Keep it short - the user is standing at a service counter. Each explanation is ONE plain-language sentence (max ~25 words) for a non-mechanic. manual_reference and interval_from_manual are short phrases, not sentences. Group minor routine inspections into a single item.
+- assumptions: at most 3 things you ASSUMED that change the answer, each ONE plain sentence a driver understands (e.g. "No service on record, so we assumed the last one was at 15,000 mi."). Set fix to "log_visit" when adding service history would change the answer, "driving" when the driving-style choice changes the schedule, else "none". Shop advice and safety notes do not go here.
 """
 
 # The exact JSON shape the model must return (enforced by the API's structured outputs).
@@ -92,7 +95,7 @@ OUTPUT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["vehicle_summary", "manual_matches_vehicle", "manual_match_note", "schedule_used",
-                 "unscheduled_issue", "services", "shop_recommendations", "overall_confidence", "warnings"],
+                 "unscheduled_issue", "services", "shop_recommendations", "overall_confidence", "assumptions"],
     "properties": {
         "vehicle_summary": {"type": "string"},
         # The surprise problem on an unscheduled visit (applies = false at a normal scheduled visit).
@@ -151,14 +154,21 @@ OUTPUT_SCHEMA = {
             },
         },
         "overall_confidence": {"type": "number"},
-        "warnings": {"type": "array", "items": {"type": "string"}},
+        # What the model assumed, each with the one fix the app can offer ("What we assumed" on the results screen).
+        "assumptions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["text", "fix"],
+                "properties": {
+                    "text": {"type": "string"},
+                    "fix": {"type": "string", "enum": ["log_visit", "driving", "none"]},
+                },
+            },
+        },
     },
 }
-
-
-def load_shops(radius_miles: float) -> list[dict]:
-    shops = json.loads(SHOPS_FILE.read_text(encoding="utf-8"))["shops"]
-    return [s for s in shops if s["distance_mi"] <= radius_miles]
 
 
 # Why the driver came in today. "scheduled" is the normal visit; everything else is unscheduled.
@@ -248,9 +258,9 @@ def run_maintenance_check(vehicle: dict, manual: dict, radius_miles: float = 10,
     """
     cfg = {**load_config(), **(config_overrides or {})}
     request_id = uuid.uuid4().hex[:12]
-    shops = load_shops(radius_miles)
+    nearby_shops = shops.nearby(radius_miles)
     history = history or []
-    user_message = build_user_message(vehicle, shops, radius_miles, history_for_prompt(history), visit)
+    user_message = build_user_message(vehicle, nearby_shops, radius_miles, history_for_prompt(history), visit)
     manual_info = {
         "filename": manual["filename"],
         "kind": manual["kind"],
@@ -270,7 +280,7 @@ def run_maintenance_check(vehicle: dict, manual: dict, radius_miles: float = 10,
 
     # 2a) Simulated mode: no AI call, return canned data in the same shape.
     if cfg["mode"] == "simulated":
-        result = simulated_result(vehicle, shops, visit)
+        result = simulated_result(vehicle, nearby_shops, visit)
         log_event("ai_response", request_id, mode="simulated", output=result,
                   overall_confidence=result["overall_confidence"], latency_ms=0, cost_usd=0)
         return {"request_id": request_id, "mode": "simulated", "model": "simulated",
