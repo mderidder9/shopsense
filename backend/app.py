@@ -50,6 +50,7 @@ FRONTEND = BASE / "frontend"
 MAX_MANUAL_BYTES = 32 * 1024 * 1024  # the AI API's request size limit
 SECRET_FILE = BASE / "data" / "secret_key"
 MIN_PASSWORD = 8
+DEMO_EMAIL = "demo@shopsense.local"  # the shared account used when "skip_sign_in" is on
 
 
 def secret_key() -> str:
@@ -95,12 +96,26 @@ def login_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
         user = db.get_user(session["uid"]) if session.get("uid") else None
+        if not user and load_config().get("skip_sign_in"):
+            user = demo_user()
+            start_session(user)
         if not user:
             session.clear()
             return jsonify(ok=False, error="Please sign in first.", signed_out=True), 401
         g.user = user
         return fn(*args, **kwargs)
     return wrapper
+
+
+def demo_user():
+    """Returns the shared demo account, and creates it on first use.
+
+    Used only when config.json has "skip_sign_in": true. Everyone who opens the app then shares
+    this one account and its garage. Its password is random and never stored in plain text,
+    so nobody can sign in to it from the Sign in screen.
+    """
+    db.create_user(DEMO_EMAIL, generate_password_hash(secrets.token_hex(16)), "Demo driver")  # None if it exists
+    return db.get_user_by_email(DEMO_EMAIL)
 
 
 def start_session(user) -> None:
@@ -300,7 +315,7 @@ def status():
     load_dotenv(BASE / ".env", override=True, encoding="utf-8-sig")
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     return jsonify(mode=cfg["mode"], provider=cfg["provider"], model=cfg["model"],
-                   has_key=bool(key) and key != "paste-your-key-here")
+                   has_key=bool(key) and key != "paste-your-key-here", skip_sign_in=bool(cfg.get("skip_sign_in")))
 
 
 def manual_for(car: dict) -> dict:

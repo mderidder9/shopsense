@@ -6,6 +6,7 @@
   "fast_mode": true,
   "max_output_tokens": 16000,
   "refusal_fallback": true,
+  "skip_sign_in": true,
   "price_per_million_tokens": { "input": 2.00, "output": 10.00 },
   "port": 8000
 }
