@@ -60,6 +60,8 @@ VISIT REASON - why the driver is at the shop today
   while_youre_there = the exact service names from your Task 1 list with status needed_now or due_soon that are sensible to do on this same trip (e.g. a tire rotation that's due, alongside a tire repair). Leave it empty if none are due. Never add not_due items, and never invent items.
   safety_critical and confidence (0 to 1) are as in Task 1.
 
+The app asks the user to confirm unusually high mileage before this check runs, so treat the mileage as correct, however high it is.
+
 TASK 1 - Scheduled maintenance at this mileage
 - Use the maintenance schedule in the provided manual as your only source for intervals. Do not use outside knowledge to invent or change intervals. If the manual does not cover an item, leave it out.
 - Choose the NORMAL or SEVERE schedule based on the driving style given, if the manual distinguishes them.
